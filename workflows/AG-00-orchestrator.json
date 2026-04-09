@@ -1,0 +1,216 @@
+{
+  "name": "RTK-AG00 | Orchestrator Prime",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag00-orchestrator",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive from AG-03",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "hours", "hoursInterval": 4}]
+        }
+      },
+      "name": "Schedule: Every 4 Hours (Daily Report)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $input.first().json;\nconst priority = parseFloat(article.priority_score || 0);\nconst urgency = article.urgency || 'standard';\nconst humanReview = article.human_review_required || false;\nconst disinfoRisk = parseFloat(article.disinformation_risk || 0);\n\nlet action = 'queue';\nlet queueSlot = 'daily';\n\nif (humanReview || disinfoRisk > 7) {\n  action = 'human_review';\n  queueSlot = 'urgent_human';\n} else if (priority >= 8.5 || urgency === 'breaking') {\n  action = 'immediate_write';\n  queueSlot = 'breaking';\n} else if (priority >= 6.0) {\n  action = 'queue_write';\n  queueSlot = 'priority';\n} else if (priority >= 4.0) {\n  action = 'queue_write';\n  queueSlot = 'daily';\n} else {\n  action = 'archive';\n  queueSlot = 'archive';\n}\n\nreturn [{\n  json: {\n    ...article,\n    orchestrator_action: action,\n    queue_slot: queueSlot,\n    orchestrated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "Code: Route Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {"conditions": {"string": [{"value1": "={{ $json.orchestrator_action }}", "value2": "immediate_write"}]}, "renameOutput": true, "outputKey": "immediate"},
+            {"conditions": {"string": [{"value1": "={{ $json.orchestrator_action }}", "value2": "queue_write"}]}, "renameOutput": true, "outputKey": "queue"},
+            {"conditions": {"string": [{"value1": "={{ $json.orchestrator_action }}", "value2": "human_review"}]}, "renameOutput": true, "outputKey": "human"},
+            {"conditions": {"string": [{"value1": "={{ $json.orchestrator_action }}", "value2": "archive"}]}, "renameOutput": true, "outputKey": "archive"}
+          ]
+        }
+      },
+      "name": "Switch: Route by Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG04 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Trigger: AG-04 Writer (Immediate)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 100],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/content_queue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Supabase: Add to Queue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=⚠️ *مراجعة بشرية مطلوبة*\n\n*العنوان:* {{ $json.title_ar }}\n*السبب:* {{ $json.human_review_reason }}\n*خطر التضليل:* {{ $json.disinformation_risk }}/10\n*المصدر:* {{ $json.source_name }}\n\n_لا يُنشر هذا المحتوى حتى تتم الموافقة_",
+        "otherOptions": {}
+      },
+      "name": "Slack: Human Review Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [720, 500]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "hours", "hoursInterval": 2}]
+        }
+      },
+      "name": "Schedule: Queue Processor (Every 2h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 900]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/content_queue?status=eq.pending&queue_slot=neq.archive&order=priority_score.desc&limit=3",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"}
+          ]
+        }
+      },
+      "name": "Supabase: Get Queue Items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 900]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG04 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Trigger: AG-04 Writer (Queue)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [480, 900],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/analyzed_articles?analyzed_at=gte.{{ new Date(Date.now()-4*3600000).toISOString() }}&order=priority_score.desc&limit=20",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"}
+          ]
+        }
+      },
+      "name": "Supabase: Get Recent Articles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 600]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-haiku-4-5-20251001\",\n  \"max_tokens\": 800,\n  \"system\": \"أنت مساعد التحرير. أنشئ تقريراً موجزاً بالعربية عن الأخبار الأخيرة.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"ملخص آخر 4 ساعات من المراقبة:\\n\\n{{ JSON.stringify($json) }}\\n\\nأنشئ تقريراً مختصراً يشمل: عدد المقالات، أهم الأحداث، درجات الأولوية، وأي تنبيهات. لا تتجاوز 300 كلمة.\"\n  }]\n}"
+      },
+      "name": "Claude: Generate Daily Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [480, 600]
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=📊 *تقرير أعد التفكير | {{ new Date().toLocaleDateString('ar-EG', {timeZone:'Africa/Cairo'}) }}*\n\n{{ $json.content?.[0]?.text }}\n\n_التقرير التالي بعد 4 ساعات_",
+        "otherOptions": {}
+      },
+      "name": "Slack: Daily Report",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [720, 600]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"routed\", \"action\": \"{{ $json.orchestrator_action }}\"}"
+      },
+      "name": "Response: Routed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [960, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive from AG-03": {"main": [[{"node": "Code: Route Decision", "type": "main", "index": 0}]]},
+    "Code: Route Decision": {"main": [[{"node": "Switch: Route by Action", "type": "main", "index": 0}]]},
+    "Switch: Route by Action": {"main": [[{"node": "Trigger: AG-04 Writer (Immediate)", "type": "main", "index": 0}], [{"node": "Supabase: Add to Queue", "type": "main", "index": 0}], [{"node": "Slack: Human Review Alert", "type": "main", "index": 0}], []]},
+    "Supabase: Add to Queue": {"main": [[{"node": "Response: Routed", "type": "main", "index": 0}]]},
+    "Schedule: Every 4 Hours (Daily Report)": {"main": [[{"node": "Supabase: Get Recent Articles", "type": "main", "index": 0}]]},
+    "Supabase: Get Recent Articles": {"main": [[{"node": "Claude: Generate Daily Report", "type": "main", "index": 0}]]},
+    "Claude: Generate Daily Report": {"main": [[{"node": "Slack: Daily Report", "type": "main", "index": 0}]]},
+    "Schedule: Queue Processor (Every 2h)": {"main": [[{"node": "Supabase: Get Queue Items", "type": "main", "index": 0}]]},
+    "Supabase: Get Queue Items": {"main": [[{"node": "Trigger: AG-04 Writer (Queue)", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "orchestrator", "ag00"]
+}

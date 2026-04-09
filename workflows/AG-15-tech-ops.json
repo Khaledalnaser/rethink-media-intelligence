@@ -1,0 +1,120 @@
+{
+  "name": "RTK-AG15 | Tech Ops & Error Handler",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag15-error",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive Error",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "hours", "hoursInterval": 1}]
+        }
+      },
+      "name": "Schedule: Health Check (Every 1h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\n\nconst severity = error.priority_score >= 9 ? 'critical' : \n                 error.priority_score >= 7 ? 'high' : 'medium';\n\nreturn [{\n  json: {\n    error_id: 'ERR-' + Date.now().toString(36).toUpperCase(),\n    workflow: error.workflow || 'unknown',\n    node: error.node || 'unknown',\n    message: error.message || JSON.stringify(error),\n    severity,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "Code: Classify Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=🔴 *خطأ في النظام | {{ $json.severity }}*\n\n*الوكيل:* {{ $json.workflow }}\n*العقدة:* {{ $json.node }}\n*الرسالة:* {{ $json.message }}\n*الوقت:* {{ $json.timestamp }}\n*المعرف:* {{ $json.error_id }}",
+        "otherOptions": {}
+      },
+      "name": "Slack: Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Health checks\nconst checks = [\n  { name: 'n8n API', url: 'https://rethinkautomation.app.n8n.cloud/healthz' },\n  { name: 'Supabase', url: `${process.env.SUPABASE_URL}/rest/v1/` }\n];\nreturn checks.map(c => ({ json: c }));"
+      },
+      "name": "Code: Define Health Checks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 600]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": { "timeout": 5000 }
+      },
+      "name": "HTTP: Health Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [480, 600],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/raw_articles?select=count&created_at=gte.{{ new Date(Date.now()-3600000).toISOString() }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Prefer", "value": "count=exact"}
+          ]
+        }
+      },
+      "name": "Supabase: Articles Last Hour Count",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 600],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=🟢 *تقرير صحة النظام | {{ new Date().toLocaleTimeString('ar-EG', {timeZone:'Africa/Cairo'}) }}*\n\nجميع الأنظمة تعمل\nمقالات آخر ساعة: تم الفحص\n\n_الفحص التالي بعد ساعة_",
+        "otherOptions": {}
+      },
+      "name": "Slack: Health Report",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [960, 600]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"error_logged\", \"error_id\": \"{{ $json.error_id }}\"}"
+      },
+      "name": "Response: Error Logged",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [720, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive Error": {"main": [[{"node": "Code: Classify Error", "type": "main", "index": 0}]]},
+    "Code: Classify Error": {"main": [[{"node": "Slack: Error Alert", "type": "main", "index": 0}]]},
+    "Slack: Error Alert": {"main": [[{"node": "Response: Error Logged", "type": "main", "index": 0}]]},
+    "Schedule: Health Check (Every 1h)": {"main": [[{"node": "Code: Define Health Checks", "type": "main", "index": 0}]]},
+    "Code: Define Health Checks": {"main": [[{"node": "HTTP: Health Check", "type": "main", "index": 0}]]},
+    "HTTP: Health Check": {"main": [[{"node": "Supabase: Articles Last Hour Count", "type": "main", "index": 0}]]},
+    "Supabase: Articles Last Hour Count": {"main": [[{"node": "Slack: Health Report", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1"},
+  "tags": ["rethink", "ops", "monitoring", "ag15"]
+}

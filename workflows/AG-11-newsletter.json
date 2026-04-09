@@ -1,0 +1,129 @@
+{
+  "name": "RTK-AG11 | Newsletter Manager",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "cronExpression", "expression": "0 10 * * 6"}]
+        }
+      },
+      "name": "Schedule: Saturday 10AM Cairo",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/published_articles?order=published_at.desc&limit=7",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"}
+          ]
+        }
+      },
+      "name": "Supabase: Get Week's Articles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 4000,\n  \"system\": \"أنت محرر نشرة أعد التفكير الأسبوعية. مهمتك كتابة نشرة بريدية أصيلة بالعربية الفصحى. الأسلوب: دافئ لكن غير مبتذل، مباشر، يحترم ذكاء القارئ. لا عبارات ترحيب كليشيهية. لا خاتمات أخلاقية.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"أنشئ نشرة أعد التفكير الأسبوعية بتنسيق HTML نظيف:\\n\\nأهم مقالات الأسبوع:\\n{{ JSON.stringify(($json || []).slice(0,7).map(a => ({title: a.headline_suggestion || '', excerpt: (a.content_ar || '').substring(0,400), url: '/article/' + a.article_id}))) }}\\n\\nبنية النشرة الإلزامية:\\n\\n<h1>أعد التفكير | النشرة الأسبوعية</h1>\\n\\n<h2>[تحية مفاجأة أو ملاحظة قصيرة - لا \\\"أهلاً بك\\\"]</h2>\\n<p>[فقرة افتتاحية واحدة عن الأسبوع الذي مر - لا تلخيص، بل ملاحظة]</p>\\n\\n<h2>الحدث الأبرز هذا الأسبوع</h2>\\n<p>[تحليل 200-300 كلمة للحدث الأهم]</p>\\n\\n<h2>ما لم تقله وسائل الإعلام الأخرى</h2>\\n<ul><li>[3 نقاط تحليلية لم يتناولها أحد بهذه الطريقة]</li></ul>\\n\\n<h2>خريطة الأسبوع</h2>\\n<p>[جدول أو قائمة: أبرز التطورات في 5-6 نقاط]</p>\\n\\n<h2>أداة هذا الأسبوع</h2>\\n<p>[سؤال تحليلي واحد أو طريقة تفكير عملية]</p>\\n\\n<p style=\\\"font-size:12px;color:#666;\\\"><a href=\\\"{{ $env.WEBSITE_URL }}/unsubscribe\\\">إلغاء الاشتراك</a></p>\\n\\nقواعد HTML: استخدم فقط h1 h2 h3 p ul li strong em a. لا CSS مطلقاً.\"\n  }]\n}"
+      },
+      "name": "Claude Sonnet: Write Newsletter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const claudeResponse = $input.first().json;\nconst htmlContent = claudeResponse.content?.[0]?.text || '';\n\nconst arabicMonths = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];\nconst now = new Date();\nconst issueDate = `${now.getDate()} ${arabicMonths[now.getMonth()]} ${now.getFullYear()}`;\nconst issueNum = Math.floor((now - new Date('2026-01-01')) / (7 * 24 * 60 * 60 * 1000)) + 1;\n\nconst subject = `أعد التفكير | العدد ${issueNum} — ${issueDate}`;\n\nreturn [{\n  json: {\n    newsletter_id: 'NWS-' + Date.now().toString(36).toUpperCase(),\n    subject,\n    html_content: htmlContent,\n    issue_number: issueNum,\n    issue_date: issueDate,\n    generated_at: now.toISOString(),\n    status: 'ready_to_send'\n  }\n}];"
+      },
+      "name": "Code: Package Newsletter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.buttondown.email/v1/emails",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "Authorization", "value": "=Token {{ $env.BUTTONDOWN_API_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"subject\": \"{{ $json.subject }}\",\n  \"body\": {{ JSON.stringify($json.html_content) }},\n  \"status\": \"about_to_send\",\n  \"email_type\": \"public\"\n}"
+      },
+      "name": "Buttondown: Send Newsletter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/newsletters",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ { ...($('Code: Package Newsletter').first().json), buttondown_response: $json, status: 'sent' } }}"
+      },
+      "name": "Supabase: Mark Newsletter Sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=📧 *النشرة الأسبوعية أُرسلت بنجاح*\n\n*العدد:* {{ $('Code: Package Newsletter').first().json.issue_number }}\n*العنوان:* {{ $('Code: Package Newsletter').first().json.subject }}\n*التاريخ:* {{ $('Code: Package Newsletter').first().json.issue_date }}\n\n_توقع إحصائيات الفتح خلال 24 ساعة_",
+        "otherOptions": {}
+      },
+      "name": "Slack: Newsletter Sent",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1440, 300]
+    }
+  ],
+  "connections": {
+    "Schedule: Saturday 10AM Cairo": {"main": [[{"node": "Supabase: Get Week's Articles", "type": "main", "index": 0}]]},
+    "Supabase: Get Week's Articles": {"main": [[{"node": "Claude Sonnet: Write Newsletter", "type": "main", "index": 0}]]},
+    "Claude Sonnet: Write Newsletter": {"main": [[{"node": "Code: Package Newsletter", "type": "main", "index": 0}]]},
+    "Code: Package Newsletter": {"main": [[{"node": "Buttondown: Send Newsletter", "type": "main", "index": 0}]]},
+    "Buttondown: Send Newsletter": {"main": [[{"node": "Supabase: Mark Newsletter Sent", "type": "main", "index": 0}]]},
+    "Supabase: Mark Newsletter Sent": {"main": [[{"node": "Slack: Newsletter Sent", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "newsletter", "revenue", "ag11"]
+}

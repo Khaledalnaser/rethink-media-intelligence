@@ -1,0 +1,141 @@
+{
+  "name": "RTK-AG12 | B2B Intelligence Reports",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "cronExpression", "expression": "0 8 1 * *"}]
+        }
+      },
+      "name": "Schedule: Monthly Report (1st of Month 8AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 200]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag12-b2b-report",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Custom Report Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 500]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/published_articles?order=published_at.desc&limit=30",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"}
+          ]
+        }
+      },
+      "name": "Supabase: Get Recent Articles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const articles = $input.first().json || [];\n\n// Group by topic and extract key intelligence\nconst topTopics = {};\nconst keyActors = {};\nconst highPriorityEvents = [];\n\n(Array.isArray(articles) ? articles : []).forEach(article => {\n  (article.topic_tags || []).forEach(tag => {\n    topTopics[tag] = (topTopics[tag] || 0) + 1;\n  });\n  (article.actors || []).forEach(actor => {\n    if (actor.name) keyActors[actor.name] = (keyActors[actor.name] || 0) + 1;\n  });\n  if (article.priority_score >= 7) {\n    highPriorityEvents.push({\n      title: article.headline_suggestion || '',\n      score: article.priority_score,\n      date: article.written_at\n    });\n  }\n});\n\nconst sortedTopics = Object.entries(topTopics).sort((a,b) => b[1]-a[1]).slice(0,10);\nconst sortedActors = Object.entries(keyActors).sort((a,b) => b[1]-a[1]).slice(0,15);\n\nconst arabicMonths = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];\nconst now = new Date();\nconst reportPeriod = `${arabicMonths[now.getMonth()]} ${now.getFullYear()}`;\n\nreturn [{\n  json: {\n    report_period: reportPeriod,\n    articles_analyzed: articles.length,\n    top_topics: sortedTopics,\n    key_actors: sortedActors,\n    high_priority_events: highPriorityEvents,\n    articles_summary: (Array.isArray(articles) ? articles : []).slice(0, 10).map(a => ({\n      title: a.headline_suggestion || '',\n      priority: a.priority_score,\n      date: a.written_at,\n      excerpt: (a.content_ar || '').substring(0, 300)\n    }))\n  }\n}];"
+      },
+      "name": "Code: Compile Report Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 6000,\n  \"system\": \"أنت محلل مخاطر سياسية متخصص في الشرق الأوسط. تكتب لمتخذي قرار في صناديق استثمار وشركات متعددة الجنسيات. لغتك: دقيقة، قابلة للتنفيذ، بلا إطناب. كل استنتاج مدعوم بدليل. كل توصية عملية وقابلة للتنفيذ.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"أنشئ تقرير الاستخبارات الشهري لـ أعد التفكير:\\n\\nفترة التقرير: {{ $json.report_period }}\\nعدد المقالات المحللة: {{ $json.articles_analyzed }}\\n\\nأبرز المواضيع:\\n{{ JSON.stringify($json.top_topics) }}\\n\\nأبرز الشخصيات:\\n{{ JSON.stringify($json.key_actors) }}\\n\\nالأحداث عالية الأولوية:\\n{{ JSON.stringify($json.high_priority_events) }}\\n\\nملخص المقالات:\\n{{ JSON.stringify($json.articles_summary) }}\\n\\nالبنية المطلوبة:\\n\\n# تقرير الاستخبارات الشهري | {{ $json.report_period }}\\n## منصة أعد التفكير للاستخبارات الإعلامية\\n\\n### الملخص التنفيذي (صفحة واحدة)\\n- ماذا حدث (3 أسطر)\\n- لماذا يهمك (3 أسطر)\\n- أهم 3 توصيات عملية مرقمة\\n\\n### أبرز أحداث الشهر\\n(تحليل كل حدث رئيسي: ما حدث، لماذا يهم، ما المتوقع)\\n\\n### تحليل الشخصيات الرئيسية\\n(من تحرك هذا الشهر ولماذا؟)\\n\\n### خريطة التوترات\\n(أين التصعيد؟ أين التهدئة؟)\\n\\n### السيناريوهات المقبلة\\nلكل سيناريو: الاحتمال % + التداعيات + التوصية\\n\\n### توصيات عملية\\nللمستثمرين: ...\\nللشركات العاملة: ...\\nللمتابعة الشهرية: ...\\n\\n---\\n\\n## Executive Summary (English)\\n(300 words maximum, actionable insights only)\"\n  }]\n}"
+      },
+      "name": "Claude Sonnet: Write B2B Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const reportData = $('Code: Compile Report Data').first().json;\nconst claudeResponse = $input.first().json;\nconst reportContent = claudeResponse.content?.[0]?.text || '';\n\nconst reportId = 'RPT-' + Date.now().toString(36).toUpperCase();\nconst now = new Date();\n\nreturn [{\n  json: {\n    report_id: reportId,\n    period: reportData.report_period,\n    content_ar: reportContent,\n    articles_count: reportData.articles_analyzed,\n    generated_at: now.toISOString(),\n    status: 'pending_human_review',\n    price_individual: 1500,\n    price_monthly_sub: 300\n  }\n}];"
+      },
+      "name": "Code: Package Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/b2b_reports",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Supabase: Store Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 200],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=📋 *تقرير B2B الشهري جاهز للمراجعة البشرية*\n\n*معرف التقرير:* {{ $json.report_id }}\n*الفترة:* {{ $json.period }}\n*عدد المقالات المُحللة:* {{ $json.articles_count }}\n\n*السعر المقترح:*\n- تقرير منفرد: ${{ $json.price_individual }}\n- اشتراك شهري: ${{ $json.price_monthly_sub }}/شهر\n\n⚠️ *يتطلب موافقة بشرية قبل الإرسال لأي عميل*\n\nالتقرير محفوظ في قاعدة البيانات تحت المعرف: {{ $json.report_id }}",
+        "otherOptions": {}
+      },
+      "name": "Slack: Report Ready for Human Review",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1440, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"pending_review\", \"report_id\": \"{{ $json.report_id }}\"}"
+      },
+      "name": "Response: Report Generated",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1680, 300]
+    }
+  ],
+  "connections": {
+    "Schedule: Monthly Report (1st of Month 8AM)": {"main": [[{"node": "Supabase: Get Recent Articles", "type": "main", "index": 0}]]},
+    "Webhook: Custom Report Request": {"main": [[{"node": "Supabase: Get Recent Articles", "type": "main", "index": 0}]]},
+    "Supabase: Get Recent Articles": {"main": [[{"node": "Code: Compile Report Data", "type": "main", "index": 0}]]},
+    "Code: Compile Report Data": {"main": [[{"node": "Claude Sonnet: Write B2B Report", "type": "main", "index": 0}]]},
+    "Claude Sonnet: Write B2B Report": {"main": [[{"node": "Code: Package Report", "type": "main", "index": 0}]]},
+    "Code: Package Report": {"main": [[{"node": "Supabase: Store Report", "type": "main", "index": 0}]]},
+    "Supabase: Store Report": {"main": [[{"node": "Slack: Report Ready for Human Review", "type": "main", "index": 0}]]},
+    "Slack: Report Ready for Human Review": {"main": [[{"node": "Response: Report Generated", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "revenue", "b2b", "reports", "ag12"]
+}

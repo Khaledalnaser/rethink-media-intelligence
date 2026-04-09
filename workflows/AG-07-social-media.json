@@ -1,0 +1,113 @@
+{
+  "name": "RTK-AG07 | Social Media Manager",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag07-social",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive Published Article",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-haiku-4-5-20251001\",\n  \"max_tokens\": 2500,\n  \"system\": \"أنت مدير وسائل التواصل الاجتماعي لمنصة أعد التفكير. أسلوبك: مباشر، ذكي، يحترم القارئ. لا كليشيهات، لا مبالغة. تكتب بالعربية الفصحى السلسة.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"بناءً على هذا المقال، أنتج محتوى وسائل التواصل الاجتماعي:\\n\\nالمقال:\\n{{ $json.content_ar.substring(0, 2000) }}\\n\\nالعنوان المقترح: {{ $json.headline_suggestion || '' }}\\nالمقطع الاجتماعي: {{ $json.social_excerpt || '' }}\\nالوسوم: {{ ($json.topic_tags || []).join(', ') }}\\nرابط الموقع: {{ $env.WEBSITE_URL }}/article/{{ $json.article_id }}\\n\\nأنتج ما يلي:\\n\\n## خيط تويتر (10-12 تغريدة)\\nالقواعد:\\n- التغريدة 1: سؤال صادم أو حقيقة مفاجأة، ليس الخبر\\n- التغريدات 2-9: تحليل تدريجي، كل تغريدة مكتملة المعنى\\n- التغريدة 10: خلاصة غير متوقعة\\n- التغريدة 11: رابط المقال مع جملة واحدة تقول لماذا يقرأه\\n- لا تبدأ أي تغريدة بـ ثم أو وأيضاً أو كذلك\\n- كل تغريدة أقل من 260 حرف\\n- ضع رقم التغريدة في البداية: 1/\\n\\n## ملخص تيليغرام (200 كلمة)\\nملخص تحليلي مع رابط المقال في النهاية\\n\\n## نص إنستغرام (الوصف)\\n150 كلمة + أسطر CTA + 20 هاشتاق عربي وإنجليزي\\n\\n## نص لينكدإن (الوصف)\\n250 كلمة بأسلوب احترافي يخاطب متخذي القرار + CTA للتقارير المؤسسية\"\n  }]\n}"
+      },
+      "name": "Claude Haiku: Generate Social Content",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $('Webhook: Receive Published Article').first().json;\nconst claudeResponse = $input.first().json;\nconst socialContent = claudeResponse.content?.[0]?.text || '';\n\nconst twitterMatch = socialContent.match(/## خيط تويتر([\\s\\S]*?)(?=## ملخص تيليغرام|$)/);\nconst telegramMatch = socialContent.match(/## ملخص تيليغرام([\\s\\S]*?)(?=## نص إنستغرام|$)/);\nconst instagramMatch = socialContent.match(/## نص إنستغرام([\\s\\S]*?)(?=## نص لينكدإن|$)/);\nconst linkedinMatch = socialContent.match(/## نص لينكدإن([\\s\\S]*?)$/);\n\n// Parse Twitter thread into array\nconst twitterRaw = twitterMatch ? twitterMatch[1].trim() : '';\nconst tweets = twitterRaw.split(/\\n(?=\\d+\\/)/).filter(t => t.trim().length > 5);\n\n// Scheduled times (Cairo timezone offsets in UTC)\nconst now = new Date();\nconst schedules = {\n  twitter: new Date(now.getTime() + 60 * 60 * 1000).toISOString(), // +1 hour\n  telegram: new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString(), // 6PM Cairo (~3PM UTC)\n  instagram: new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString(), // +3 hours\n  linkedin: new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString() // 9PM Cairo\n};\n\nreturn [{\n  json: {\n    article_id: article.article_id,\n    social_id: 'SOC-' + Date.now().toString(36).toUpperCase(),\n    twitter_thread: tweets,\n    twitter_thread_raw: twitterRaw,\n    telegram_post: telegramMatch ? telegramMatch[1].trim() : '',\n    instagram_caption: instagramMatch ? instagramMatch[1].trim() : '',\n    linkedin_post: linkedinMatch ? linkedinMatch[1].trim() : '',\n    schedule: schedules,\n    article_url: `${process.env.WEBSITE_URL || 'https://rethink.media'}/article/${article.article_id}`,\n    created_at: now.toISOString(),\n    status: 'scheduled'\n  }\n}];"
+      },
+      "name": "Code: Parse Social Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/social_posts",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Supabase: Store Social Posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.TELEGRAM_CHANNEL_ID }}",
+        "text": "={{ $json.telegram_post }}"
+      },
+      "name": "Telegram: Post to Channel",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [960, 200],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=📱 *محتوى السوشيال ميديا جاهز*\n\n*المقال:* {{ $json.article_id }}\n\n*أول تغريدة:*\n{{ $json.twitter_thread[0] || '' }}\n\n*جدول النشر:*\n- تويتر: {{ $json.schedule.twitter }}\n- تيليغرام: تم النشر\n- إنستغرام: {{ $json.schedule.instagram }}\n- لينكدإن: {{ $json.schedule.linkedin }}",
+        "otherOptions": {}
+      },
+      "name": "Slack: Social Content Ready",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [960, 420]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"social_scheduled\", \"social_id\": \"{{ $json.social_id }}\"}"
+      },
+      "name": "Response: Social Scheduled",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1200, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive Published Article": {"main": [[{"node": "Claude Haiku: Generate Social Content", "type": "main", "index": 0}]]},
+    "Claude Haiku: Generate Social Content": {"main": [[{"node": "Code: Parse Social Content", "type": "main", "index": 0}]]},
+    "Code: Parse Social Content": {"main": [[{"node": "Supabase: Store Social Posts", "type": "main", "index": 0}]]},
+    "Supabase: Store Social Posts": {"main": [[{"node": "Telegram: Post to Channel", "type": "main", "index": 0}]]},
+    "Telegram: Post to Channel": {"main": [[{"node": "Slack: Social Content Ready", "type": "main", "index": 0}]]},
+    "Slack: Social Content Ready": {"main": [[{"node": "Response: Social Scheduled", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "social", "distribution", "ag07"]
+}

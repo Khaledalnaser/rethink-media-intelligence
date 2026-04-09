@@ -1,0 +1,178 @@
+{
+  "name": "RTK-AG05 | Editor & QA Guardian",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag05-editor",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive Article from AG-04",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $input.first().json;\nconst text = article.content_ar || '';\n\n// AI pattern detection\nconst bannedPhrases = [\n  'في الختام', 'خلاصة القول', 'يتضح مما سبق', 'مما سبق يتبين',\n  'لا شك أن', 'لا شك في أن', 'يمكن القول إن', 'يمكننا القول',\n  'تجدر الإشارة إلى', 'تجدر الإشارة', 'في هذا الإطار',\n  'في هذا السياق', 'وفي هذا الشأن', 'إن صح التعبير',\n  'من ناحية أخرى', 'على صعيد آخر', 'جدير بالذكر',\n  'من الجدير بالذكر', 'ومما لا شك فيه'\n];\n\nconst foundBanned = bannedPhrases.filter(phrase => text.includes(phrase));\nconst hasDash = text.includes('—');\n\n// Sentence length analysis\nconst sentences = text.split(/[.!?؟،]/g).filter(s => s.trim().length > 10);\nconst avgLength = sentences.reduce((sum, s) => sum + s.split(' ').length, 0) / (sentences.length || 1);\n\n// Score calculation\nlet score = 100;\nscore -= foundBanned.length * 8;\nif (hasDash) score -= 15;\nif (avgLength > 22) score -= 10;\nif (article.word_count < 300) score -= 20;\n\nconst preliminaryCheck = {\n  score: Math.max(0, score),\n  ai_patterns_found: foundBanned,\n  has_em_dash: hasDash,\n  avg_sentence_length: Math.round(avgLength),\n  word_count: article.word_count,\n  preliminary_pass: score >= 70\n};\n\nreturn [{ json: { ...article, preliminary_check: preliminaryCheck } }];"
+      },
+      "name": "Code: Preliminary Pattern Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 1500,\n  \"system\": \"أنت مدقق لغوي وصحفي بثلاثين سنة خبرة. مهمتك اكتشاف كل ما يُضعف النص قبل نشره. أجب فقط بـ JSON صالح.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"افحص هذا المقال الصحفي وأعد تقرير الجودة:\\n\\nالمقال:\\n{{ $json.content_ar }}\\n\\nنتائج الفحص الأولي:\\n{{ JSON.stringify($json.preliminary_check) }}\\n\\nأعد JSON بهذا الشكل بالضبط:\\n{\\n  \\\"score\\\": (رقم 0-100 درجة الجودة الإجمالية),\\n  \\\"pass\\\": (true إذا الدرجة >= 85),\\n  \\\"ai_tone_detected\\\": (true/false هل النبرة تبدو آلية),\\n  \\\"ai_tone_evidence\\\": \\\"مثال محدد على النبرة الآلية إن وجد\\\",\\n  \\\"fact_issues\\\": [\\\"أي معلومة لا يمكن التحقق منها من السياق\\\"],\\n  \\\"language_issues\\\": [\\\"أخطاء نحوية أو صرفية\\\"],\\n  \\\"missing_perspective\\\": \\\"أي طرف مهم غائب من التحليل\\\",\\n  \\\"legal_flag\\\": (true/false هل هناك خطر قانوني),\\n  \\\"legal_reason\\\": \\\"السبب إن وجد\\\",\\n  \\\"human_review_required\\\": (true/false),\\n  \\\"revision_notes\\\": \\\"ملاحظات محددة للكاتب للتحسين\\\",\\n  \\\"recommendation\\\": (\\\"publish\\\" أو \\\"revise\\\" أو \\\"human_review\\\"),\\n  \\\"suggested_headline\\\": \\\"عنوان مقترح أقوى إن أمكن\\\",\\n  \\\"suggested_excerpt\\\": \\\"مقطع مقترح للنشر على وسائل التواصل (100 كلمة)\\\"\"\n  }]\n}"
+      },
+      "name": "Claude Sonnet: Deep QA Review",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $('Code: Preliminary Pattern Check').first().json;\nconst claudeResponse = $input.first().json;\nconst reviewText = claudeResponse.content?.[0]?.text || '{}';\n\nlet review = {};\ntry {\n  const jsonMatch = reviewText.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) review = JSON.parse(jsonMatch[0]);\n} catch(e) {\n  review = { score: article.preliminary_check.score, pass: article.preliminary_check.score >= 85, recommendation: 'revise' };\n}\n\nconst finalScore = Math.min(article.preliminary_check.score, review.score || 100);\nconst finalPass = finalScore >= 85 && !review.legal_flag;\n\nreturn [{\n  json: {\n    ...article,\n    qa_review: review,\n    final_qa_score: finalScore,\n    final_pass: finalPass,\n    qa_completed_at: new Date().toISOString(),\n    status: finalPass ? 'qa_passed' : 'qa_failed',\n    headline_suggestion: review.suggested_headline || '',\n    social_excerpt: review.suggested_excerpt || ''\n  }\n}];"
+      },
+      "name": "Code: Process QA Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [{"value1": "={{ $json.final_pass }}", "value2": true}]
+        }
+      },
+      "name": "IF: QA Passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG06 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Trigger: AG-06 Video Producer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 160],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG07 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Trigger: AG-07 Social Media",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/published_articles",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Supabase: Store Published Article",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 440],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG04 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"revision_requested\": true,\n  \"original_article\": {{ JSON.stringify($json.source_event) }},\n  \"revision_notes\": \"{{ $json.qa_review.revision_notes }}\",\n  \"ai_tone_evidence\": \"{{ $json.qa_review.ai_tone_evidence }}\",\n  \"ai_patterns_found\": {{ JSON.stringify($json.preliminary_check.ai_patterns_found) }}\n}"
+      },
+      "name": "Trigger: Return to AG-04 for Revision",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 580],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [{"value1": "={{ $json.qa_review.legal_flag }}", "value2": true}]
+        }
+      },
+      "name": "IF: Legal Flag?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1200, 720]
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=🚨 *تنبيه قانوني | مراجعة بشرية إلزامية*\n\n*المقال:* {{ $json.article_id }}\n*السبب:* {{ $json.qa_review.legal_reason }}\n*درجة الجودة:* {{ $json.final_qa_score }}/100\n\n_المقال محجوب حتى تتم الموافقة البشرية_",
+        "otherOptions": {}
+      },
+      "name": "Slack: Legal Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1440, 660]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"{{ $json.status }}\", \"score\": {{ $json.final_qa_score }}, \"article_id\": \"{{ $json.article_id }}\"}"
+      },
+      "name": "Response: QA Complete",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive Article from AG-04": {"main": [[{"node": "Code: Preliminary Pattern Check", "type": "main", "index": 0}]]},
+    "Code: Preliminary Pattern Check": {"main": [[{"node": "Claude Sonnet: Deep QA Review", "type": "main", "index": 0}]]},
+    "Claude Sonnet: Deep QA Review": {"main": [[{"node": "Code: Process QA Result", "type": "main", "index": 0}]]},
+    "Code: Process QA Result": {"main": [[{"node": "IF: QA Passed?", "type": "main", "index": 0}]]},
+    "IF: QA Passed?": {"main": [[{"node": "Trigger: AG-06 Video Producer", "type": "main", "index": 0}], [{"node": "IF: Legal Flag?", "type": "main", "index": 0}]]},
+    "Trigger: AG-06 Video Producer": {"main": [[{"node": "Trigger: AG-07 Social Media", "type": "main", "index": 0}]]},
+    "Trigger: AG-07 Social Media": {"main": [[{"node": "Supabase: Store Published Article", "type": "main", "index": 0}]]},
+    "Supabase: Store Published Article": {"main": [[{"node": "Response: QA Complete", "type": "main", "index": 0}]]},
+    "IF: Legal Flag?": {"main": [[{"node": "Slack: Legal Alert", "type": "main", "index": 0}], [{"node": "Trigger: Return to AG-04 for Revision", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "production", "editor", "qa", "ag05"]
+}

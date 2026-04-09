@@ -1,0 +1,129 @@
+{
+  "name": "RTK-AG03 | Intelligence Analyst",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag03-analyst",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive from AG-02",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-haiku-4-5-20251001\",\n  \"max_tokens\": 1200,\n  \"system\": \"أنت محلل استخباراتي متخصص في الشرق الأوسط. مهمتك تحويل المعلومات الخام إلى استخبارات منظمة. أجب فقط بـ JSON صالح بدون أي نص إضافي.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"حلل هذا الخبر وأعد JSON دقيقاً:\\n\\nالمصدر: {{ $json.source_name }} ({{ $json.source_lang }})\\nالمصداقية: {{ $json.source_credibility }}/10\\nالعنوان: {{ $json.title_ar }}\\nالوصف: {{ $json.description_ar }}\\nتاريخ النشر: {{ $json.pubDate }}\\nدرجة الصلة: {{ $json.relevance_score }}\\n\\nأعد JSON بهذا الشكل بالضبط:\\n{\\n  \\\"priority_score\\\": (رقم 0-10),\\n  \\\"urgency\\\": (\\\"breaking\\\" أو \\\"standard\\\" أو \\\"archive\\\"),\\n  \\\"narrative_divergence\\\": (رقم 0-10 يعكس مدى اختلاف هذا عن الروايات الأخرى المتوقعة),\\n  \\\"actors\\\": [{\\\"name\\\": \\\"\\\", \\\"role\\\": \\\"\\\", \\\"interest\\\": \\\"\\\"}],\\n  \\\"what_media_missed\\\": \\\"ما الذي يغفله الإعلام عادة في هذا النوع من الأخبار\\\",\\n  \\\"historical_parallel\\\": \\\"أقرب حدث تاريخي مشابه\\\",\\n  \\\"predictive_signal\\\": \\\"إشارة تنبؤية إن وجدت أو فارغة\\\",\\n  \\\"recommended_angle\\\": \\\"الزاوية التحليلية المقترحة للمقال\\\",\\n  \\\"content_type\\\": (\\\"deep_analysis\\\" أو \\\"analytical_report\\\" أو \\\"flash\\\"),\\n  \\\"disinformation_risk\\\": (رقم 0-10),\\n  \\\"human_review_required\\\": (true أو false),\\n  \\\"human_review_reason\\\": \\\"السبب أو فارغ\\\",\\n  \\\"topic_tags\\\": [\\\"قائمة بالمواضيع\\\"],\\n  \\\"geographic_focus\\\": [\\\"الدول والمناطق المعنية\\\"]\\n}\"\n  }]\n}"
+      },
+      "name": "Claude Haiku: Analyze Article",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $('Webhook: Receive from AG-02').first().json;\nconst claudeResponse = $input.first().json;\nconst analysisText = claudeResponse.content?.[0]?.text || '{}';\n\nlet analysis = {};\ntry {\n  // Extract JSON from Claude response\n  const jsonMatch = analysisText.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    analysis = JSON.parse(jsonMatch[0]);\n  }\n} catch(e) {\n  analysis = {\n    priority_score: article.relevance_score * 5,\n    urgency: 'standard',\n    narrative_divergence: 3,\n    actors: [],\n    what_media_missed: '',\n    historical_parallel: '',\n    predictive_signal: '',\n    recommended_angle: article.title_ar,\n    content_type: 'analytical_report',\n    disinformation_risk: 2,\n    human_review_required: false,\n    human_review_reason: '',\n    topic_tags: [],\n    geographic_focus: []\n  };\n}\n\nconst enriched = {\n  ...article,\n  ...analysis,\n  analyzed_at: new Date().toISOString(),\n  status: 'analyzed'\n};\n\nreturn [{ json: enriched }];"
+      },
+      "name": "Code: Parse Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/analyzed_articles",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"},
+            {"name": "Prefer", "value": "resolution=merge-duplicates"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Supabase: Store Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [{"value1": "={{ $json.priority_score }}", "operation": "largerEqual", "value2": 8.5}]
+        }
+      },
+      "name": "IF: Breaking Priority?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=🚨 *حدث عاجل | درجة {{ $json.priority_score }}/10*\n\n*العنوان:* {{ $json.title_ar }}\n*المصدر:* {{ $json.source_name }}\n*الإلحاحية:* {{ $json.urgency }}\n*الزاوية المقترحة:* {{ $json.recommended_angle }}\n\n_تم إرسال المهمة تلقائياً لـ AG-04 الكاتب_",
+        "otherOptions": {}
+      },
+      "name": "Slack: Breaking Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1200, 160]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG00 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Trigger: Send to AG-00 Orchestrator",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 400],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"analyzed\", \"priority\": {{ $json.priority_score }}, \"urgency\": \"{{ $json.urgency }}\"}"
+      },
+      "name": "Response: Analysis Done",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive from AG-02": {"main": [[{"node": "Claude Haiku: Analyze Article", "type": "main", "index": 0}]]},
+    "Claude Haiku: Analyze Article": {"main": [[{"node": "Code: Parse Analysis", "type": "main", "index": 0}]]},
+    "Code: Parse Analysis": {"main": [[{"node": "Supabase: Store Analysis", "type": "main", "index": 0}]]},
+    "Supabase: Store Analysis": {"main": [[{"node": "IF: Breaking Priority?", "type": "main", "index": 0}]]},
+    "IF: Breaking Priority?": {"main": [[{"node": "Slack: Breaking Alert", "type": "main", "index": 0}], [{"node": "Trigger: Send to AG-00 Orchestrator", "type": "main", "index": 0}]]},
+    "Slack: Breaking Alert": {"main": [[{"node": "Trigger: Send to AG-00 Orchestrator", "type": "main", "index": 0}]]},
+    "Trigger: Send to AG-00 Orchestrator": {"main": [[{"node": "Response: Analysis Done", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "intelligence", "analyst", "ag03"]
+}

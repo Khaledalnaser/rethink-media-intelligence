@@ -1,0 +1,137 @@
+{
+  "name": "RTK-AG02 | Translator & Filter",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag02-filter",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive from AG-01",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $input.first().json;\nconst text = ((article.title || '') + ' ' + (article.description || '')).toLowerCase();\n\n// Keywords in 6 languages\nconst keywords = [\n  // Arabic\n  'فلسطين','غزة','الضفة','إيران','السعودية','الإمارات','حزب الله','حماس',\n  'نتنياهو','أردوغان','الحوثيين','السودان','سوريا','لبنان','العراق','اليمن',\n  'تركيا','مصر','الأردن','ليبيا','تونس','المغرب','الخليج','أمريكا','روسيا',\n  'الناتو','الأمم المتحدة','وقف إطلاق النار','التطبيع','الاتفاق','الصواريخ',\n  // English\n  'palestine','gaza','west bank','iran','saudi','emirates','hezbollah','hamas',\n  'netanyahu','erdogan','houthi','sudan','syria','lebanon','iraq','yemen',\n  'turkey','egypt','jordan','libya','tunisia','morocco','gulf','ceasefire',\n  'normalization','irgc','mbs','nuclear','sanctions','oil','opec',\n  // Hebrew transliterated\n  'tzahal','knesset','likud','rafah','intifada',\n  // Turkish\n  'suriye','irak','gazze','filistin','iran','rusya',\n  // Persian\n  'iran','ghaza','suri','lubnan','arabia',\n  // French\n  'palestine','gaza','iran','syrie','liban','arabie'\n];\n\nconst score = keywords.reduce((count, kw) => {\n  return count + (text.includes(kw) ? 1 : 0);\n}, 0);\n\n// Normalize 0-1\nconst relevanceScore = Math.min(score / 5, 1);\n\nreturn [{ json: { ...article, relevance_score: relevanceScore, keyword_hits: score } }];"
+      },
+      "name": "Code: Relevance Scoring",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [{"value1": "={{ $json.relevance_score }}", "operation": "largerEqual", "value2": 0.35}]
+        }
+      },
+      "name": "IF: Relevant?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [{"value1": "={{ $json.source_lang }}", "operation": "notEqual", "value2": "ar"}]
+        }
+      },
+      "name": "IF: Needs Translation?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [720, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://translation.googleapis.com/language/translate/v2",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"q\": [\"{{ $json.title }}\", \"{{ $json.description }}\"],\n  \"target\": \"ar\",\n  \"format\": \"text\",\n  \"key\": \"{{ $env.GOOGLE_TRANSLATE_KEY }}\"\n}"
+      },
+      "name": "Google Translate: To Arabic",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [960, 140],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $('IF: Needs Translation?').first().json;\nconst translation = $input.first().json;\n\nconst translations = translation.data?.translations || [];\nconst titleAr = translations[0]?.translatedText || article.title;\nconst descAr = translations[1]?.translatedText || article.description;\n\n// Confidence heuristic: if translation looks identical to input, flag as low confidence\nconst confidence = titleAr !== article.title ? 0.85 : 0.40;\n\nreturn [{\n  json: {\n    ...article,\n    title_ar: titleAr,\n    description_ar: descAr,\n    translation_confidence: confidence,\n    needs_human_translation_review: confidence < 0.70\n  }\n}];"
+      },
+      "name": "Code: Merge Translation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 140]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $input.first().json;\n// Arabic articles don't need translation\nreturn [{\n  json: {\n    ...article,\n    title_ar: article.title,\n    description_ar: article.description,\n    translation_confidence: 1.0,\n    needs_human_translation_review: false\n  }\n}];"
+      },
+      "name": "Code: Arabic Passthrough",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 340]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge all paths and prepare for AG-03\nconst article = $input.first().json;\n\n// Generate dedup hash of Arabic title\nconst hashInput = (article.title_ar || article.title || '').substring(0, 60).toLowerCase().replace(/\\s+/g, '');\nlet hash = 0;\nfor (let i = 0; i < hashInput.length; i++) {\n  hash = ((hash << 5) - hash) + hashInput.charCodeAt(i);\n  hash |= 0;\n}\nconst dedupHash = Math.abs(hash).toString(36);\n\nreturn [{\n  json: {\n    ...article,\n    dedup_hash_ar: dedupHash,\n    filtered_at: new Date().toISOString(),\n    status: 'filtered_passed'\n  }\n}];"
+      },
+      "name": "Code: Prepare for Analyst",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1440, 260]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG03 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Trigger: Send to AG-03 Analyst",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1680, 260],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"filtered_out\", \"score\": {{ $json.relevance_score }}}"
+      },
+      "name": "Response: Filtered Out",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [720, 460]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"ok\"}"
+      },
+      "name": "Response: OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1920, 260]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive from AG-01": {"main": [[{"node": "Code: Relevance Scoring", "type": "main", "index": 0}]]},
+    "Code: Relevance Scoring": {"main": [[{"node": "IF: Relevant?", "type": "main", "index": 0}]]},
+    "IF: Relevant?": {"main": [[{"node": "IF: Needs Translation?", "type": "main", "index": 0}], [{"node": "Response: Filtered Out", "type": "main", "index": 0}]]},
+    "IF: Needs Translation?": {"main": [[{"node": "Google Translate: To Arabic", "type": "main", "index": 0}], [{"node": "Code: Arabic Passthrough", "type": "main", "index": 0}]]},
+    "Google Translate: To Arabic": {"main": [[{"node": "Code: Merge Translation", "type": "main", "index": 0}]]},
+    "Code: Merge Translation": {"main": [[{"node": "Code: Prepare for Analyst", "type": "main", "index": 0}]]},
+    "Code: Arabic Passthrough": {"main": [[{"node": "Code: Prepare for Analyst", "type": "main", "index": 0}]]},
+    "Code: Prepare for Analyst": {"main": [[{"node": "Trigger: Send to AG-03 Analyst", "type": "main", "index": 0}]]},
+    "Trigger: Send to AG-03 Analyst": {"main": [[{"node": "Response: OK", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "intelligence", "filter", "ag02"]
+}

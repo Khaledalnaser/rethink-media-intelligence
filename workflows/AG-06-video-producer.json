@@ -1,0 +1,101 @@
+{
+  "name": "RTK-AG06 | Video Producer Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag06-video",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive Article",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 3000,\n  \"system\": \"أنت منتج محتوى متخصص في تحويل المقالات التحليلية إلى سكريبتات فيديو يوتيوب باللغة العربية. أسلوبك خطابي محكي، لا تحريري. تكتب كما يتحدث الناس المثقفون لا كما تكتب الصحف.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"حوّل هذا المقال التحليلي إلى مواد فيديو متكاملة:\\n\\nالمقال:\\n{{ $json.content_ar }}\\n\\nالعنوان المقترح: {{ $json.headline_suggestion || '' }}\\n\\nأنتج ما يلي بترتيب واضح:\\n\\n## 1. سكريبت الفيديو الطويل (20-30 دقيقة)\\nبنية إلزامية:\\n- الدقيقة 0-2: سؤال صادم أو مشهد غير متوقع (لا مقدمة تقليدية)\\n- الدقيقة 2-8: السياق الذي يجهله المشاهد\\n- الدقيقة 8-22: التحليل طبقة فوق طبقة مع أمثلة\\n- الدقيقة 22-30: الاستنتاجات وما يعني ذلك للمشاهد\\n- الخاتمة: سؤال للتعليقات (لا دعوة للاشتراك أولاً)\\n\\nملاحظة: اكتب كما يتحدث الناس. جمل قصيرة. توقفات طبيعية.\\n\\n## 2. سكريبت الشورت/ريلز (60-75 ثانية)\\nجملة صادمة + سياق في 3 جمل + CTA للفيديو الكامل\\n\\n## 3. عنوان يوتيوب (3 خيارات للاختبار A/B/C)\\nكل عنوان: بالعربية، جذاب، يحتوي كلمة بحثية\\n\\n## 4. وصف يوتيوب الكامل\\n(وصف مُحسَّن لـ SEO، 300-500 كلمة، يتضمن timestamps)\\n\\n## 5. الهاشتاقات (15-20 هاشتاق عربي وإنجليزي)\\n\\n## 6. توجيهات المونتاج\\n(ما اللقطات المقترحة؟ متى تضيف نص على الشاشة؟)\"\n  }]\n}"
+      },
+      "name": "Claude Sonnet: Generate Video Content",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $('Webhook: Receive Article').first().json;\nconst claudeResponse = $input.first().json;\nconst videoContent = claudeResponse.content?.[0]?.text || '';\n\n// Parse sections\nconst longScriptMatch = videoContent.match(/## 1\\. سكريبت الفيديو الطويل([\\s\\S]*?)(?=## 2\\.|$)/);\nconst shortScriptMatch = videoContent.match(/## 2\\. سكريبت الشورت([\\s\\S]*?)(?=## 3\\.|$)/);\nconst titlesMatch = videoContent.match(/## 3\\. عنوان يوتيوب([\\s\\S]*?)(?=## 4\\.|$)/);\nconst descMatch = videoContent.match(/## 4\\. وصف يوتيوب([\\s\\S]*?)(?=## 5\\.|$)/);\nconst hashtagsMatch = videoContent.match(/## 5\\. الهاشتاقات([\\s\\S]*?)(?=## 6\\.|$)/);\nconst montageMatch = videoContent.match(/## 6\\. توجيهات المونتاج([\\s\\S]*?)$/);\n\nreturn [{\n  json: {\n    article_id: article.article_id,\n    video_id: 'VID-' + Date.now().toString(36).toUpperCase(),\n    long_script: longScriptMatch ? longScriptMatch[1].trim() : videoContent,\n    short_script: shortScriptMatch ? shortScriptMatch[1].trim() : '',\n    title_options: titlesMatch ? titlesMatch[1].trim() : '',\n    youtube_description: descMatch ? descMatch[1].trim() : '',\n    hashtags: hashtagsMatch ? hashtagsMatch[1].trim() : '',\n    montage_notes: montageMatch ? montageMatch[1].trim() : '',\n    article_headline: article.headline_suggestion || '',\n    topic_tags: article.topic_tags || [],\n    priority_score: article.priority_score,\n    produced_at: new Date().toISOString(),\n    status: 'script_ready'\n  }\n}];"
+      },
+      "name": "Code: Parse Video Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/video_scripts",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"},
+            {"name": "Content-Type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Supabase: Store Script",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_OPS_CHANNEL_ID }}",
+        "text": "=🎬 *سكريبت فيديو جاهز*\n\n*المقال:* {{ $json.article_id }}\n*معرف الفيديو:* {{ $json.video_id }}\n\n*خيارات العنوان:*\n{{ $json.title_options }}\n\n*الهاشتاقات:* {{ $json.hashtags }}\n\n_السكريبت الكامل محفوظ في قاعدة البيانات_",
+        "otherOptions": {}
+      },
+      "name": "Slack: Script Ready Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"script_ready\", \"video_id\": \"{{ $json.video_id }}\"}"
+      },
+      "name": "Response: Script Ready",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1200, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive Article": {"main": [[{"node": "Claude Sonnet: Generate Video Content", "type": "main", "index": 0}]]},
+    "Claude Sonnet: Generate Video Content": {"main": [[{"node": "Code: Parse Video Content", "type": "main", "index": 0}]]},
+    "Code: Parse Video Content": {"main": [[{"node": "Supabase: Store Script", "type": "main", "index": 0}]]},
+    "Supabase: Store Script": {"main": [[{"node": "Slack: Script Ready Notification", "type": "main", "index": 0}]]},
+    "Slack: Script Ready Notification": {"main": [[{"node": "Response: Script Ready", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "media", "video", "ag06"]
+}

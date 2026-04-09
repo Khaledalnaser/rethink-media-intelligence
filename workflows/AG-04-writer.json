@@ -1,0 +1,111 @@
+{
+  "name": "RTK-AG04 | The Writer - Journalist Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ag04-writer",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook: Receive Assignment",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/actor_profiles?name=ilike.*{{ encodeURIComponent(($json.actors || []).map(a => a.name).join('|')) }}*&limit=10",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "apikey", "value": "={{ $env.SUPABASE_KEY }}"},
+            {"name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_KEY }}"}
+          ]
+        },
+        "options": {}
+      },
+      "name": "Supabase: Get Actor Context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [240, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $('Webhook: Receive Assignment').first().json;\nconst actorContext = $input.first().json || [];\n\nconst contentType = article.content_type || 'analytical_report';\nconst wordRanges = {\n  'deep_analysis': '1800 إلى 2800',\n  'analytical_report': '900 إلى 1400',\n  'flash': '350 إلى 550'\n};\nconst wordRange = wordRanges[contentType] || '900 إلى 1400';\n\nconst actorContextStr = Array.isArray(actorContext) && actorContext.length > 0\n  ? 'سياق الشخصيات المعروفة: ' + actorContext.map(a => `${a.name}: ${a.last_mentions || ''}`).join(' | ')\n  : '';\n\nconst systemPrompt = `أنت صحفي عربي قضيت ثلاثين عاماً في كبريات الصحف والمجلات العالمية. كتبت لـ الحياة، والشرق الأوسط، ولفترات في الغارديان. تكتب للقارئ الذي يقرأ Foreign Affairs بالإنجليزية لأنه لا يجد ما يعادله بالعربية.\n\nقواعد لا تُخالَف:\n- افتح بمشهد أو سؤال محدد، لا بإعلان عن الموضوع\n- ضع الخبر في الفقرة الثانية أو الثالثة\n- جملة طويلة تليها جملة قصيرة. دائماً.\n- احجب أهم فكرة حتى الفقرات الأخيرة\n- الحكم ضمني عبر الاختيار والحذف لا عبر التصريح\n\nما يُحظر تماماً:\n- لا شرطة مزدوجة في النص إطلاقاً\n- لا عبارات AI: (في الختام / يتضح مما سبق / لا شك أن / يمكن القول / تجدر الإشارة / في هذا الإطار / على صعيد / وفي سياق)\n- لا هياكل متناظرة: (من ناحية... ومن ناحية أخرى)\n- لا حيادية زائفة حين الحقيقة واضحة\n- لا خاتمات أخلاقية مباشرة\n- لا \"إن صح التعبير\"\";\n\nconst userPrompt = `اكتب مقالاً تحليلياً بالعربية الفصحى بطول ${wordRange} كلمة.\n\nالموضوع: ${article.title_ar}\nالزاوية: ${article.recommended_angle || article.title_ar}\nما فاتت وسائل الإعلام الأخرى: ${article.what_media_missed || ''}\nالموازي التاريخي: ${article.historical_parallel || ''}\nالإشارة التنبؤية: ${article.predictive_signal || ''}\nالأطراف المعنية: ${JSON.stringify(article.actors || [])}\n${actorContextStr}\n\nالمصادر المتاحة:\nالعنوان: ${article.title_ar}\nالوصف: ${article.description_ar}\n\nمتطلبات البنية:\n1. افتح بمشهد أو سؤال لا بخبر\n2. الخبر في الفقرة الثانية أو الثالثة\n3. طبقات الدليل: شهادة + مقارنة تاريخية\n4. الطرف الغائب عن التغطية: اذكره\n5. القنبلة في النهاية\n6. اختم بسؤال مفتوح لا بحكم أخلاقي`;\n\nreturn [{ json: { article, systemPrompt, userPrompt, contentType, wordRange } }];"
+      },
+      "name": "Code: Build Writer Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {"name": "x-api-key", "value": "={{ $env.ANTHROPIC_API_KEY }}"},
+            {"name": "anthropic-version", "value": "2023-06-01"},
+            {"name": "content-type", "value": "application/json"}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 4000,\n  \"system\": {{ JSON.stringify($json.systemPrompt) }},\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": {{ JSON.stringify($json.userPrompt) }}\n  }]\n}"
+      },
+      "name": "Claude Sonnet: Write Article",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const promptData = $('Code: Build Writer Prompt').first().json;\nconst claudeResponse = $input.first().json;\nconst articleText = claudeResponse.content?.[0]?.text || '';\n\nif (articleText.length < 200) {\n  return [{ json: { error: true, reason: 'Article too short', original: promptData.article } }];\n}\n\n// Count words approximately\nconst wordCount = articleText.split(/\\s+/).length;\n\n// Generate article ID\nconst articleId = 'ART-' + Date.now().toString(36).toUpperCase();\n\nreturn [{\n  json: {\n    article_id: articleId,\n    source_event: promptData.article,\n    content_ar: articleText,\n    word_count: wordCount,\n    content_type: promptData.contentType,\n    topic_tags: promptData.article.topic_tags || [],\n    geographic_focus: promptData.article.geographic_focus || [],\n    priority_score: promptData.article.priority_score,\n    actors: promptData.article.actors || [],\n    written_at: new Date().toISOString(),\n    status: 'written_pending_qa'\n  }\n}];"
+      },
+      "name": "Code: Package Article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_AG05 }}",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ $json }}"
+      },
+      "name": "Trigger: Send to AG-05 Editor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"written\", \"article_id\": \"{{ $json.article_id }}\", \"words\": {{ $json.word_count }}}"
+      },
+      "name": "Response: Article Written",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Receive Assignment": {"main": [[{"node": "Supabase: Get Actor Context", "type": "main", "index": 0}]]},
+    "Supabase: Get Actor Context": {"main": [[{"node": "Code: Build Writer Prompt", "type": "main", "index": 0}]]},
+    "Code: Build Writer Prompt": {"main": [[{"node": "Claude Sonnet: Write Article", "type": "main", "index": 0}]]},
+    "Claude Sonnet: Write Article": {"main": [[{"node": "Code: Package Article", "type": "main", "index": 0}]]},
+    "Code: Package Article": {"main": [[{"node": "Trigger: Send to AG-05 Editor", "type": "main", "index": 0}]]},
+    "Trigger: Send to AG-05 Editor": {"main": [[{"node": "Response: Article Written", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "errorWorkflow": "RTK-AG15-TechOps"},
+  "tags": ["rethink", "production", "writer", "ag04"]
+}
