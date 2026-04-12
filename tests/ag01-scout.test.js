@@ -83,10 +83,10 @@ function parseRssItems(source, body) {
 
     if (!titleMatch) continue;
 
-    const title = (titleMatch[1] || titleMatch[2] || '').trim().replace(/<[^>]+>/g, '');
+    const title = (titleMatch[1] || titleMatch[2] || '').trim().replace(/<[^>]*>/g, '').replace(/<[^>]*$/g, '');
     const link = (linkMatch ? (linkMatch[1] || linkMatch[2]) : '').trim();
     const pubDate = dateMatch ? dateMatch[1] : new Date().toISOString();
-    const description = (descMatch ? (descMatch[1] || descMatch[2]) : '').trim().replace(/<[^>]+>/g, '').substring(0, 500);
+    const description = (descMatch ? (descMatch[1] || descMatch[2]) : '').trim().replace(/<[^>]*>/g, '').replace(/<[^>]*$/g, '').substring(0, 500);
 
     if (title.length < 10) continue;
 

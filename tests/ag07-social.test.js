@@ -200,7 +200,7 @@ describe('AG-07 | Parse Social Content', () => {
     it('article_url defaults to rethink.media domain when WEBSITE_URL is unset', () => {
       delete process.env.WEBSITE_URL;
       const result = parseSocialContent(MOCK_ARTICLE, buildFullSocialContent());
-      assert.ok(result.article_url.startsWith('https://rethink.media'));
+      assert.ok(result.article_url.startsWith('https://rethink.media/'));
     });
 
     it('adds created_at ISO timestamp', () => {
