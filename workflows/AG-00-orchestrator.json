@@ -170,7 +170,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={\n  \"model\": \"claude-haiku-4-5-20251001\",\n  \"max_tokens\": 800,\n  \"system\": \"أنت مساعد التحرير. أنشئ تقريراً موجزاً بالعربية عن الأخبار الأخيرة.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"ملخص آخر 4 ساعات من المراقبة:\\n\\n{{ JSON.stringify($json) }}\\n\\nأنشئ تقريراً مختصراً يشمل: عدد المقالات، أهم الأحداث، درجات الأولوية، وأي تنبيهات. لا تتجاوز 300 كلمة.\"\n  }]\n}"
+        "body": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 800,\n  \"system\": \"أنت مساعد التحرير. أنشئ تقريراً موجزاً بالعربية عن الأخبار الأخيرة.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"ملخص آخر 4 ساعات من المراقبة:\\n\\n{{ JSON.stringify($json) }}\\n\\nأنشئ تقريراً مختصراً يشمل: عدد المقالات، أهم الأحداث، درجات الأولوية، وأي تنبيهات. لا تتجاوز 300 كلمة.\"\n  }]\n}"
       },
       "name": "Claude: Generate Daily Report",
       "type": "n8n-nodes-base.httpRequest",

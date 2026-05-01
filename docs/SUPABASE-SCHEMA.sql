@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS raw_articles (
 -- Analyzed articles from AG-03
 CREATE TABLE IF NOT EXISTS analyzed_articles (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-  dedup_hash TEXT,
+  dedup_hash TEXT UNIQUE,
   source_name TEXT,
   source_lang TEXT,
   title_ar TEXT,
@@ -148,5 +148,7 @@ CREATE TABLE IF NOT EXISTS actor_profiles (
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_raw_articles_ingested ON raw_articles(ingested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_analyzed_priority ON analyzed_articles(priority_score DESC);
+CREATE INDEX IF NOT EXISTS idx_analyzed_dedup ON analyzed_articles(dedup_hash);
 CREATE INDEX IF NOT EXISTS idx_published_at ON published_articles(published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_queue_status ON content_queue(status, priority_score DESC);
+CREATE INDEX IF NOT EXISTS idx_queue_article_id ON content_queue(article_id);

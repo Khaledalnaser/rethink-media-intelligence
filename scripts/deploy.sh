@@ -8,18 +8,45 @@ source .env
 N8N_BASE="https://rethinkautomation.app.n8n.cloud"
 WORKFLOWS_DIR="./workflows"
 
+if [ -z "$N8N_API_KEY" ]; then
+  echo "Error: N8N_API_KEY is not set in .env"
+  exit 1
+fi
+
 echo "Deploying workflows to n8n Cloud..."
 
 for file in "$WORKFLOWS_DIR"/*.json; do
-  name=$(python3 -c "import json; f=open('$file'); d=json.load(f); print(d.get('name',''))")
+  name=$(python3 -c "
+import json, sys
+try:
+    with open('$file') as f:
+        d = json.load(f)
+    print(d.get('name', ''))
+except Exception as e:
+    print('ERROR: ' + str(e), file=sys.stderr)
+    sys.exit(1)
+")
   echo "  Pushing: $name"
 
   response=$(curl -s -X POST "$N8N_BASE/rest/workflows" \
     -H "Content-Type: application/json" \
+    -H "X-N8N-API-KEY: $N8N_API_KEY" \
     -d @"$file")
 
-  id=$(echo $response | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('id','ERROR'))")
-  echo "    -> ID: $id"
+  id=$(echo "$response" | python3 -c "
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    print(d.get('id', 'ERROR'))
+except Exception as e:
+    print('PARSE_ERROR: ' + str(e), file=sys.stderr)
+    print('ERROR')
+")
+  if [ "$id" = "ERROR" ] || [[ "$id" == PARSE_ERROR* ]]; then
+    echo "    -> Warning: Failed to deploy $name"
+  else
+    echo "    -> ID: $id"
+  fi
 done
 
 echo ""

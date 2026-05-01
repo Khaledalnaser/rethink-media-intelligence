@@ -28,9 +28,10 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={\n  \"model\": \"claude-haiku-4-5-20251001\",\n  \"max_tokens\": 1200,\n  \"system\": \"أنت محلل استخباراتي متخصص في الشرق الأوسط. مهمتك تحويل المعلومات الخام إلى استخبارات منظمة. أجب فقط بـ JSON صالح بدون أي نص إضافي.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"حلل هذا الخبر وأعد JSON دقيقاً:\\n\\nالمصدر: {{ $json.source_name }} ({{ $json.source_lang }})\\nالمصداقية: {{ $json.source_credibility }}/10\\nالعنوان: {{ $json.title_ar }}\\nالوصف: {{ $json.description_ar }}\\nتاريخ النشر: {{ $json.pubDate }}\\nدرجة الصلة: {{ $json.relevance_score }}\\n\\nأعد JSON بهذا الشكل بالضبط:\\n{\\n  \\\"priority_score\\\": (رقم 0-10),\\n  \\\"urgency\\\": (\\\"breaking\\\" أو \\\"standard\\\" أو \\\"archive\\\"),\\n  \\\"narrative_divergence\\\": (رقم 0-10 يعكس مدى اختلاف هذا عن الروايات الأخرى المتوقعة),\\n  \\\"actors\\\": [{\\\"name\\\": \\\"\\\", \\\"role\\\": \\\"\\\", \\\"interest\\\": \\\"\\\"}],\\n  \\\"what_media_missed\\\": \\\"ما الذي يغفله الإعلام عادة في هذا النوع من الأخبار\\\",\\n  \\\"historical_parallel\\\": \\\"أقرب حدث تاريخي مشابه\\\",\\n  \\\"predictive_signal\\\": \\\"إشارة تنبؤية إن وجدت أو فارغة\\\",\\n  \\\"recommended_angle\\\": \\\"الزاوية التحليلية المقترحة للمقال\\\",\\n  \\\"content_type\\\": (\\\"deep_analysis\\\" أو \\\"analytical_report\\\" أو \\\"flash\\\"),\\n  \\\"disinformation_risk\\\": (رقم 0-10),\\n  \\\"human_review_required\\\": (true أو false),\\n  \\\"human_review_reason\\\": \\\"السبب أو فارغ\\\",\\n  \\\"topic_tags\\\": [\\\"قائمة بالمواضيع\\\"],\\n  \\\"geographic_focus\\\": [\\\"الدول والمناطق المعنية\\\"]\\n}\"\n  }]\n}"
+        "body": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 1200,\n  \"system\": \"أنت محلل استخباراتي متخصص في الشرق الأوسط. مهمتك تحويل المعلومات الخام إلى استخبارات منظمة. أجب فقط بـ JSON صالح بدون أي نص إضافي.\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"حلل هذا الخبر وأعد JSON دقيقاً:\\n\\nالمصدر: {{ $json.source_name }} ({{ $json.source_lang }})\\nالمصداقية: {{ $json.source_credibility }}/10\\nالعنوان: {{ $json.title_ar }}\\nالوصف: {{ $json.description_ar }}\\nتاريخ النشر: {{ $json.pubDate }}\\nدرجة الصلة: {{ $json.relevance_score }}\\n\\nأعد JSON بهذا الشكل بالضبط:\\n{\\n  \\\"priority_score\\\": (رقم 0-10),\\n  \\\"urgency\\\": (\\\"breaking\\\" أو \\\"standard\\\" أو \\\"archive\\\"),\\n  \\\"narrative_divergence\\\": (رقم 0-10 يعكس مدى اختلاف هذا عن الروايات الأخرى المتوقعة),\\n  \\\"actors\\\": [{\\\"name\\\": \\\"\\\", \\\"role\\\": \\\"\\\", \\\"interest\\\": \\\"\\\"}],\\n  \\\"what_media_missed\\\": \\\"ما الذي يغفله الإعلام عادة في هذا النوع من الأخبار\\\",\\n  \\\"historical_parallel\\\": \\\"أقرب حدث تاريخي مشابه\\\",\\n  \\\"predictive_signal\\\": \\\"إشارة تنبؤية إن وجدت أو فارغة\\\",\\n  \\\"recommended_angle\\\": \\\"الزاوية التحليلية المقترحة للمقال\\\",\\n  \\\"content_type\\\": (\\\"deep_analysis\\\" أو \\\"analytical_report\\\" أو \\\"flash\\\"),\\n  \\\"disinformation_risk\\\": (رقم 0-10),\\n  \\\"human_review_required\\\": (true أو false),\\n  \\\"human_review_reason\\\": \\\"السبب أو فارغ\\\",\\n  \\\"topic_tags\\\": [\\\"قائمة بالمواضيع\\\"],\\n  \\\"geographic_focus\\\": [\\\"الدول والمناطق المعنية\\\"]\\n}\"
+  }]\n}"
       },
-      "name": "Claude Haiku: Analyze Article",
+      "name": "Claude Sonnet: Analyze Article",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.1,
       "position": [240, 300]
@@ -115,8 +116,8 @@
     }
   ],
   "connections": {
-    "Webhook: Receive from AG-02": {"main": [[{"node": "Claude Haiku: Analyze Article", "type": "main", "index": 0}]]},
-    "Claude Haiku: Analyze Article": {"main": [[{"node": "Code: Parse Analysis", "type": "main", "index": 0}]]},
+    "Webhook: Receive from AG-02": {"main": [[{"node": "Claude Sonnet: Analyze Article", "type": "main", "index": 0}]]},
+    "Claude Sonnet: Analyze Article": {"main": [[{"node": "Code: Parse Analysis", "type": "main", "index": 0}]]},
     "Code: Parse Analysis": {"main": [[{"node": "Supabase: Store Analysis", "type": "main", "index": 0}]]},
     "Supabase: Store Analysis": {"main": [[{"node": "IF: Breaking Priority?", "type": "main", "index": 0}]]},
     "IF: Breaking Priority?": {"main": [[{"node": "Slack: Breaking Alert", "type": "main", "index": 0}], [{"node": "Trigger: Send to AG-00 Orchestrator", "type": "main", "index": 0}]]},
